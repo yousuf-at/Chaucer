@@ -1,0 +1,28 @@
+name: How-to guide
+description: A practical step-by-step tutorial that gets the reader from problem to result.
+target_words: 1500
+audience: Beginners to intermediate readers who want to get something done today.
+tone: Friendly, direct, confident. Second person ("you").
+images:
+  min: 3
+  max: 6
+  hero: true
+citations: inline-links
+sections:
+  - heading: Introduction
+    purpose: Name the problem, promise the outcome, say who this is for. No throat-clearing.
+    words: 120
+  - heading: What you'll need
+    purpose: Short bulleted list of tools, accounts, prerequisites.
+  - heading: Step N — <action>
+    repeat: 4-8 times
+    purpose: One action per step. Start the heading with a verb. Explain why, not just what.
+    image: true
+  - heading: Common mistakes
+    purpose: 3-5 pitfalls with the fix for each.
+  - heading: Wrapping up
+    purpose: Recap the result in 2-3 sentences and suggest one next step.
+seo:
+  meta_description: true
+  slug: true
+  excerpt: true

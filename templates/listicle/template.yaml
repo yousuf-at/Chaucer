@@ -1,0 +1,20 @@
+name: Listicle
+description: A numbered list post ("7 ways to…", "10 best…") that is skimmable but substantive.
+target_words: 1300
+audience: Curious readers skimming on mobile.
+tone: Energetic, opinionated, but evidence-backed.
+images:
+  min: 3
+  max: 8
+  hero: true
+citations: inline-links
+sections:
+  - heading: Intro
+    purpose: Hook in the first sentence, then say what the list covers and how items were chosen.
+    words: 100
+  - heading: "N. <item name>"
+    repeat: 5-10 times
+    purpose: 80-150 words per item. What it is, why it made the list, one concrete detail from the sources.
+    image: true
+  - heading: The bottom line
+    purpose: Pick a favourite or give a quick "if you only try one" recommendation.

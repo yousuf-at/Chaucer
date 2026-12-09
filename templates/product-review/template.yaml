@@ -1,0 +1,25 @@
+name: Product review
+description: An honest hands-on style review built from your sources and video footage.
+target_words: 1800
+audience: Buyers deciding whether to spend money.
+tone: Honest, specific, balanced. Opinions are fine when backed by evidence.
+images:
+  min: 4
+  max: 7
+  hero: true
+citations: inline-links
+sections:
+  - heading: Verdict up front
+    purpose: 2-3 sentence verdict, who it's for, who should skip it.
+  - heading: Specs at a glance
+    purpose: A compact markdown table of key specs from the sources.
+  - heading: Design and build
+    image: true
+  - heading: Performance
+    image: true
+    purpose: Use concrete numbers and observations from the sources/videos.
+  - heading: What we didn't like
+    image: true
+  - heading: Alternatives
+    purpose: 2-3 alternatives with one line each on when to pick them instead.
+  - heading: Should you buy it?
