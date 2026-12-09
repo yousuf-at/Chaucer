@@ -2,7 +2,7 @@
 
 *Named after Geoffrey Chaucer, the father of English literature.*
 
-A local web app that drafts blog posts from **templates** (structure + dos and don'ts), **sources**
+A desktop app (Windows and macOS) that drafts blog posts from **templates** (structure + dos and don'ts), **sources**
 (URLs, PDFs, Word/text notes, YouTube transcripts) and **videos** (it downloads them temporarily,
 picks the right frames as images, then deletes the video).
 
@@ -25,24 +25,45 @@ Template + brief + sources + videos
  7. Export       ─ Word, Markdown+images zip, Google Docs, Payload CMS, WordPress, webhook
 ```
 
-## Install
+## Get the app
 
-You need **Python 3.10+**, **ffmpeg**, and a **JavaScript runtime** (yt-dlp needs one for YouTube).
+Chaucer is a normal desktop app with its own window and icon. ffmpeg and Deno (which yt-dlp needs
+for YouTube) are bundled inside it, so there's nothing else to install.
 
-| | Windows | macOS |
-|---|---|---|
-| ffmpeg | `winget install Gyan.FFmpeg` | `brew install ffmpeg` |
-| JS runtime | `winget install DenoLand.Deno` (or have Node.js installed) | `brew install deno` |
+### Option A: let GitHub build the installers (no tools needed on your computer)
 
-Then double-click **`start.bat`** (Windows) or run **`./start.sh`** (macOS/Linux).
-The first run creates a virtual environment and installs everything. Afterwards it opens
-**http://127.0.0.1:8765**.
+1. Create a GitHub repository and upload this folder to it, including the hidden `.github` folder.
+2. Open the repo's **Actions** tab, choose **Build desktop app**, then click **Run workflow**.
+3. After about 10 minutes, download **Chaucer-Windows** (`Chaucer-Setup.exe`) and/or **Chaucer-macOS**
+   (`Chaucer.dmg`) from the finished run. If you push a tag such as `v0.2.0`, the workflow also attaches
+   both to a GitHub Release.
 
-> Use `127.0.0.1`, not `localhost`. ChatGPT and Google sign-in redirect back to that exact address.
+### Option B: build on your own computer
+
+You need Python 3.10+ for this.
+- **Windows:** double-click `packaging\build_windows.bat`. This gives you `dist\Chaucer\Chaucer.exe`, plus
+  `dist\Chaucer-Setup.exe` if [Inno Setup](https://jrsoftware.org/isdl.php) is installed.
+- **macOS:** run `packaging/build_mac.sh`. This gives you `dist/Chaucer.app` and `dist/Chaucer.dmg`.
+
+### First launch
+
+The app isn't code-signed, so both systems warn you the first time you open it:
+- **Windows SmartScreen:** click **More info**, then **Run anyway**.
+- **macOS:** right-click Chaucer.app, choose **Open**, then click **Open**. On newer macOS versions you may
+  instead need System Settings → Privacy & Security → **Open Anyway**.
+
+Windows uses the Edge WebView2 component to draw the window. It's already part of Windows 10 and 11.
+
+### Run from source (for development)
+
+Run `start.bat` or `./start.sh` to open the desktop window, or `python run.py --browser` to use the same
+app in a browser tab.
 
 ## Connect ChatGPT
 
-Settings → **Sign in with ChatGPT** → approve **"Use your ChatGPT plan"**.
+Settings → **Sign in with ChatGPT**. Your normal browser opens, because OpenAI and Google don't allow
+sign-in inside app windows. Approve **"Use your ChatGPT plan"**, close the tab, and Chaucer notices
+on its own that you're connected.
 
 - Needs a ChatGPT **Plus or Pro** plan. (OpenAI's help page also lists Go and Business. Eligibility can vary by app.)
 - Requests count toward your plan's Codex / ChatGPT work usage. In ChatGPT settings you can cap the app at
@@ -58,7 +79,8 @@ server-side conversation state, and no video input. That's why frames are picked
 
 ## Templates
 
-Each template is a folder in `templates/`. You can edit them in the app (Templates) or on disk:
+Each template is a folder in your templates folder (Settings → **Open templates folder**). You can edit
+templates in the app or directly on disk:
 
 ```
 templates/how-to-guide/
@@ -111,17 +133,31 @@ caption. Frames from other people's videos are still their copyrighted work, and
 YouTube may go against its Terms of Service. Use it with your own videos, videos you have permission to use,
 or where you're confident fair use / fair dealing applies. You decide what gets published.
 
-## Where things live
+## Where your work is saved
+
+Everything you make is kept in your computer's app-data folder, separate from the app itself:
+
+| | Folder |
+|---|---|
+| Windows | `%APPDATA%\Chaucer` |
+| macOS | `~/Library/Application Support/Chaucer` |
 
 ```
-data/settings.json          settings (secrets are kept here; file is chmod 600)
-data/secrets/               ChatGPT + Google tokens
-data/jobs/<id>/job.json     each post: sources, outline, draft, image choices, log
-data/jobs/<id>/images/      chosen frames, alternates, and the contact sheets the model saw
+settings.json        your settings (API keys/passwords stored here, readable only by your user)
+secrets/             ChatGPT + Google sign-ins
+templates/           your templates (the 3 starters are copied here on first launch)
+jobs/<id>/job.json   each post: sources, outline, draft, edits, image choices, publish history
+jobs/<id>/images/    chosen frames, alternates, and the contact sheets the model saw
 ```
 
-Downloaded videos go to `data/jobs/<id>/tmp/` and are deleted right after frame picking, even if something fails.
-Local video files you point to are never deleted.
+Installing a new version, reinstalling or uninstalling never touches this folder. To back up or move to
+another computer, copy the folder. Settings → **Your data** shows its location and has a button to open it.
+
+If you close Chaucer while a post is being drafted, that post is marked "stopped". Open it and click
+**Retry** to continue from the stage where it stopped.
+
+Downloaded videos are stored temporarily inside the post's folder and deleted right after frame picking,
+even if something fails. Local video files you add are never deleted.
 
 ## Adding more video sources later
 

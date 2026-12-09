@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -11,10 +13,29 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import chatgpt_auth, llm, pipeline, templates_lib
-from .config import WEB_DIR, load_settings, redacted, save_settings, strip_unchanged_secrets
+from .config import DATA_DIR, TEMPLATES_DIR, WEB_DIR, load_settings, redacted, save_settings, strip_unchanged_secrets
 from .exporters import cms, gdocs, hero_file, image_alts, markdown_zip, safe_name, word_file
 
 app = FastAPI(title="Chaucer")
+DESKTOP = os.environ.get("CHAUCER_DESKTOP") == "1"
+
+
+@app.on_event("startup")
+def recover_interrupted_jobs():
+    """Jobs that were mid-run when the app closed can't continue: mark them so they can be retried."""
+    for j in pipeline.list_jobs():
+        if j["status"] in ("running", "queued"):
+            job = pipeline.load_job(j["id"])
+            job["status"], job["error"] = "error", "Stopped because Chaucer was closed."
+            pipeline.save_job(job)
+
+
+def _done_page(what: str) -> HTMLResponse:
+    """Shown in the browser after a sign-in when running as the desktop app."""
+    return HTMLResponse(f"""<!doctype html><meta charset=utf-8><title>Connected</title>
+<body style="font:17px system-ui;max-width:30rem;margin:18vh auto;color:#1d1b16;background:#f6f4ef">
+<h2 style="font-family:Georgia,serif">{what} connected ✓</h2>
+<p>You can close this tab and go back to Chaucer.</p></body>""")
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 
@@ -59,8 +80,10 @@ def index():
 @app.get("/api/status")
 def api_status(request: Request):
     s = load_settings()
+    from .video import js_runtime_name
     return {"settings": redacted(s), "chatgpt": chatgpt_auth.status(), "google": gdocs.status(),
-            "host_ok": request.url.hostname == "127.0.0.1"}
+            "host_ok": request.url.hostname == "127.0.0.1", "js_runtime": js_runtime_name(),
+            "data_dir": str(DATA_DIR), "templates_dir": str(TEMPLATES_DIR)}
 
 
 @app.post("/api/settings")
@@ -92,7 +115,7 @@ def chatgpt_start(request: Request, reconsent: bool = False):
 def chatgpt_callback(request: Request):
     try:
         chatgpt_auth.complete(dict(request.query_params))
-        return RedirectResponse("/#settings?chatgpt=connected")
+        return _done_page("ChatGPT") if DESKTOP else RedirectResponse("/#settings?chatgpt=connected")
     except chatgpt_auth.AuthError as e:
         return HTMLResponse(f"<h2>ChatGPT sign-in failed</h2><p>{e.message}</p><p><a href='/'>Back to Chaucer</a></p>",
                             status_code=400)
@@ -129,7 +152,7 @@ def google_callback(request: Request, state: str = ""):
         gdocs.complete(str(request.url), state)
     except Exception as e:
         return HTMLResponse(f"<h2>Google sign-in failed</h2><p>{e}</p><a href='/'>Back</a>", status_code=400)
-    return RedirectResponse("/#settings?google=connected")
+    return _done_page("Google Drive") if DESKTOP else RedirectResponse("/#settings?google=connected")
 
 
 @app.post("/api/google/disconnect")
@@ -179,9 +202,15 @@ def jobs_list():
 
 @app.post("/api/jobs")
 async def jobs_create(template_id: str = Form(...), brief: str = Form(""), sources: str = Form(""),
-                      videos: str = Form(""), options: str = Form("{}"),
+                      videos: str = Form(""), options: str = Form("{}"), local_files: str = Form(""),
                       files: list[UploadFile] = File(default=[])):
     uploaded = []
+    for line in local_files.splitlines():          # paths picked with the desktop file dialog
+        p = Path(line.strip())
+        if line.strip() and p.is_file():
+            tmp = Path(tempfile.mkstemp(prefix="bs-up-")[1])
+            shutil.copyfile(p, tmp)
+            uploaded.append((p.name, tmp))
     for f in files:
         if not f.filename:
             continue

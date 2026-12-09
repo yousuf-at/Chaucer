@@ -3,25 +3,57 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
 import threading
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("CHAUCER_DATA", ROOT / "data")).resolve()
-TEMPLATES_DIR = Path(os.environ.get("CHAUCER_TEMPLATES", ROOT / "templates")).resolve()
+from platformdirs import user_data_dir
+
+APP_NAME = "Chaucer"
+
+# Read-only resources (web UI, starter templates). Inside a packaged app these
+# live in PyInstaller's unpack folder; when run from source, in the repo.
+RESOURCES = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+WEB_DIR = RESOURCES / "web"
+STARTER_TEMPLATES = RESOURCES / "templates"
+
+# Everything you create lives in the OS app-data folder, outside the app itself,
+# so installing a new version never touches it:
+#   Windows  %APPDATA%\Chaucer          macOS  ~/Library/Application Support/Chaucer
+#   Linux    ~/.local/share/Chaucer
+DATA_DIR = Path(os.environ.get("CHAUCER_DATA") or user_data_dir(APP_NAME, appauthor=False, roaming=True)).resolve()
+TEMPLATES_DIR = Path(os.environ.get("CHAUCER_TEMPLATES") or DATA_DIR / "templates").resolve()
 JOBS_DIR = DATA_DIR / "jobs"
 SECRETS_DIR = DATA_DIR / "secrets"
 SETTINGS_FILE = DATA_DIR / "settings.json"
-WEB_DIR = ROOT / "web"
 
-for d in (DATA_DIR, JOBS_DIR, SECRETS_DIR, TEMPLATES_DIR):
-    d.mkdir(parents=True, exist_ok=True)
-try:
-    os.chmod(SECRETS_DIR, 0o700)
-except OSError:
-    pass
 
-APP_NAME = "Chaucer"
+def _first_run_setup() -> None:
+    fresh = not DATA_DIR.exists()
+    for d in (DATA_DIR, JOBS_DIR, SECRETS_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(SECRETS_DIR, 0o700)
+    except OSError:
+        pass
+    # Bring over work from the earlier web-app version (data/ next to the code).
+    legacy = Path(__file__).resolve().parent.parent / "data"
+    if fresh and legacy.is_dir() and legacy != DATA_DIR:
+        shutil.copytree(legacy, DATA_DIR, dirs_exist_ok=True)
+    # Starter templates are copied once; after that the folder is yours to edit or prune.
+    marker = DATA_DIR / ".templates-seeded"
+    if not marker.exists():
+        TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+        if STARTER_TEMPLATES.is_dir():
+            for t in STARTER_TEMPLATES.iterdir():
+                if t.is_dir() and not (TEMPLATES_DIR / t.name).exists():
+                    shutil.copytree(t, TEMPLATES_DIR / t.name)
+        marker.write_text("1")
+    TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+
+
+_first_run_setup()
 PORT = int(os.environ.get("CHAUCER_PORT", "8765"))
 
 DEFAULT_SETTINGS: dict = {

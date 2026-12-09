@@ -2,7 +2,40 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const view = $("#view");
-let state = { status: null, pollTimer: null, jobTab: "preview" };
+let state = { status: null, pollTimer: null, jobTab: "preview", localFiles: [] };
+// Running inside the desktop window? (pywebview exposes window.pywebview.api)
+const desktop = () => !!(window.pywebview && window.pywebview.api);
+const bridge = () => window.pywebview.api;
+
+// In the desktop app: open web links and sign-ins in the real browser, save exports via a Save dialog.
+document.addEventListener("click", async e => {
+  const a = e.target.closest("a[href]");
+  if (!a || !desktop()) return;
+  const href = a.getAttribute("href");
+  if (href.includes("/export/")) {
+    e.preventDefault();
+    const r = await bridge().save_export(href);
+    if (r.ok) toast("Saved to " + r.path); else if (!r.cancelled) toast(r.error || "Couldn't save", true);
+  } else if (href.startsWith("/auth/")) {
+    e.preventDefault();
+    await bridge().open_external(href);
+    toast("Finish signing in in your browser, then come back here.");
+    waitForSignIn();
+  } else if (a.target === "_blank" || /^https?:/.test(href)) {
+    e.preventDefault();
+    bridge().open_external(href);
+  }
+});
+function waitForSignIn() {
+  const before = JSON.stringify([state.status?.chatgpt?.connected, state.status?.google?.connected]);
+  let n = 0;
+  const t = setInterval(async () => {
+    const s = await api("/api/status");
+    if (JSON.stringify([s.chatgpt.connected, s.google.connected]) !== before || ++n > 150) {
+      clearInterval(t); if (n <= 150) toast("Connected"); route();
+    }
+  }, 2000);
+}
 
 async function api(path, opts = {}) {
   const o = { ...opts };
@@ -77,8 +110,10 @@ async function renderNew() {
       <div><label>Videos for images <small>— one YouTube URL (or local file path) per line</small></label>
         <textarea id="videos" placeholder="https://www.youtube.com/watch?v=…"></textarea></div>
     </div>
+    ${desktop() ? `<div class="btns" style="margin-top:8px"><button class="btn alt small" id="addVid">＋ Add video files from this computer</button></div>` : ""}
     <label>Files <small>— PDF, Word, text or Markdown notes</small></label>
-    <input type="file" id="files" multiple accept=".pdf,.docx,.txt,.md,.html">
+    ${desktop() ? `<div class="btns" style="margin-top:0"><button class="btn alt small" id="addFiles">＋ Add files…</button></div><div id="fileList" class="small muted" style="margin-top:6px"></div>`
+      : `<input type="file" id="files" multiple accept=".pdf,.docx,.txt,.md,.html">`}
     <details style="margin-top:14px"><summary>Options</summary>
       <label class="check"><input type="checkbox" id="optTranscripts" checked> Use the videos' transcripts as research sources too</label>
       <label class="check"><input type="checkbox" id="optReview" checked> Editor pass: check the draft against the template's dos and don'ts</label>
@@ -88,6 +123,14 @@ async function renderNew() {
     <div class="btns"><button class="btn accent" id="go">Create draft</button></div>
   </div>`;
   let tpl = templates[0]?.id;
+  state.localFiles = [];
+  if (desktop()) {
+    const showFiles = () => $("#fileList").innerHTML = state.localFiles.map(f => esc(f.split(/[\\/]/).pop())).join(" · ");
+    $("#addFiles").onclick = async () => { const picked = await bridge().pick_files("sources");
+      state.localFiles = [...new Set([...state.localFiles, ...picked])]; showFiles(); };
+    $("#addVid").onclick = async () => { const picked = await bridge().pick_files("videos");
+      const ta = $("#videos"); ta.value = [ta.value.trim(), ...picked].filter(Boolean).join("\n"); };
+  }
   $("#tplGrid").onclick = e => { const c = e.target.closest(".tpl"); if (!c) return;
     document.querySelectorAll(".tpl").forEach(x => x.classList.remove("on")); c.classList.add("on"); tpl = c.dataset.id; };
   $("#go").onclick = async () => {
@@ -97,7 +140,8 @@ async function renderNew() {
     fd.append("sources", $("#sources").value); fd.append("videos", $("#videos").value);
     fd.append("options", JSON.stringify({ use_transcripts_as_sources: $("#optTranscripts").checked,
       self_review: $("#optReview").checked, append_sources: $("#optSources").checked, language: $("#optLang").value || "en" }));
-    for (const f of $("#files").files) fd.append("files", f);
+    if (desktop()) fd.append("local_files", state.localFiles.join("\n"));
+    else for (const f of $("#files").files) fd.append("files", f);
     $("#go").disabled = true;
     try { const { id } = await api("/api/jobs", { method: "POST", body: fd }); location.hash = "job/" + id; }
     catch (e) { toast(e.message, true); $("#go").disabled = false; }
@@ -235,7 +279,7 @@ async function renderTemplates(tid) {
   const blank = { yaml: `name: My template\ndescription: What this kind of post is for.\ntarget_words: 1200\naudience: \ntone: \nimages:\n  min: 2\n  max: 5\n  hero: true\ncitations: inline-links\nsections:\n  - heading: Introduction\n    purpose: Hook and promise.\n  - heading: Main section\n    image: true\n  - heading: Wrap-up\n`,
     instructions: "## Do\n- \n\n## Don't\n- \n", example: "" };
   const t = tid === "new" ? blank : tid ? await api(`/api/templates/${tid}`) : null;
-  view.innerHTML = `<h1>Templates</h1><p class="sub">Each template is a folder in <code>templates/</code>: structure in YAML, writing rules in Markdown, and an optional example post for voice.</p>
+  view.innerHTML = `<h1>Templates</h1><p class="sub">Each template is a folder on your computer: structure in YAML, writing rules in Markdown, and an optional example post for voice.</p>
     <div class="row" style="align-items:flex-start">
       <div style="flex:0 0 240px;min-width:0" class="card">${templates.map(x => `<a href="#templates/${x.id}" style="display:block;padding:6px 0;${x.id === tid ? "font-weight:700" : ""}">${esc(x.name)}</a>`).join("")}
         <div class="btns"><a class="btn small" href="#templates/new">＋ New template</a></div></div>
@@ -261,8 +305,9 @@ async function renderTemplates(tid) {
 async function renderSettings() {
   const s = state.status, st = s.settings, c = s.chatgpt, g = s.google;
   const secret = v => v === "__set__" ? "__set__" : (v || "");
-  view.innerHTML = `<h1>Settings</h1><p class="sub">Everything is stored locally in <code>data/</code>.</p>
-  ${!s.host_ok ? `<div class="warnbox">Open Chaucer at <a href="http://127.0.0.1:${location.port}/#settings">http://127.0.0.1:${location.port}</a> (not localhost) so the ChatGPT and Google sign-ins can redirect back.</div>` : ""}
+  view.innerHTML = `<h1>Settings</h1><p class="sub">Everything is stored on this computer.</p>
+  ${!s.js_runtime ? `<div class="warnbox">YouTube downloads need a JavaScript runtime and none was found. Install <a href="https://deno.com" target="_blank">Deno</a> (or Node.js), then restart Chaucer.</div>` : ""}
+  ${!s.host_ok && !desktop() ? `<div class="warnbox">Open Chaucer at <a href="http://127.0.0.1:${location.port}/#settings">http://127.0.0.1:${location.port}</a> (not localhost) so the ChatGPT and Google sign-ins can redirect back.</div>` : ""}
   <div class="card"><h2 style="margin-top:0">AI model</h2>
     <label>Provider</label><select id="prov">
       <option value="chatgpt">Sign in with ChatGPT (uses your Plus/Pro plan)</option>
@@ -304,7 +349,11 @@ async function renderSettings() {
   <div class="card"><h2 style="margin-top:0">Webhook (any other platform)</h2><p class="small muted">POSTs JSON with meta, markdown, html and base64 images; signed with HMAC-SHA256 if a secret is set.</p><div class="row">
     <div><label>URL</label><input type="text" id="hUrl" value="${esc(st.webhook.url)}"></div>
     <div><label>Secret</label><input type="password" id="hSec" value="${esc(secret(st.webhook.secret))}"></div></div></div>
+  <div class="card"><h2 style="margin-top:0">Your data</h2><p class="small">Settings, sign-ins and every post are kept in<br><code>${esc(s.data_dir)}</code><br>
+    Templates are in <code>${esc(s.templates_dir)}</code>. Updating or reinstalling Chaucer never touches these folders.</p>
+    ${desktop() ? `<div class="btns"><button class="btn alt small" id="openData">Open data folder</button><button class="btn alt small" id="openTpl">Open templates folder</button></div>` : ""}</div>
   <div class="btns" style="position:sticky;bottom:16px"><button class="btn accent" id="saveS">Save settings</button></div>`;
+  if ($("#openData")) { $("#openData").onclick = () => bridge().reveal("data"); $("#openTpl").onclick = () => bridge().reveal("templates"); }
   $("#prov").value = st.llm_provider; $("#imgF").value = st.image_format; $("#pFmt").value = st.payload.content_format; $("#pStatus").value = st.payload.status;
   const prov = () => { $("#cgBox").style.display = $("#prov").value === "chatgpt" ? "" : "none"; $("#keyBox").style.display = $("#prov").value === "openai_api" ? "" : "none"; };
   prov(); $("#prov").onchange = prov;
@@ -335,4 +384,8 @@ async function renderSettings() {
   $("#saveS").onclick = () => saveSettings(false).catch(e => toast(e.message, true));
 }
 
-route();
+// Give the desktop bridge a moment to attach before the first render.
+if (window.pywebview || /pywebview/i.test(navigator.userAgent)) {
+  let started = false; const go = () => { if (!started) { started = true; route(); } };
+  window.addEventListener("pywebviewready", go); setTimeout(go, 1500);
+} else route();

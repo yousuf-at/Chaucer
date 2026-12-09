@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import io
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -16,9 +17,21 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import imagehash
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+def _ffmpeg() -> str:
+    """Bundled ffmpeg (imageio-ffmpeg wheel), falling back to one on PATH."""
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg") or "ffmpeg"
+
+
+FFMPEG = _ffmpeg()
+# Hide the console window that would flash up for each ffmpeg call on Windows.
+_NOWIN = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 
@@ -51,14 +64,25 @@ def fmt_ts(t: float) -> str:
     return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
 
 
-def _js_runtimes() -> dict:
+def _js_runtimes() -> dict | None:
+    """yt-dlp needs a JavaScript runtime for YouTube. Prefer the one bundled with the app."""
+    from .config import RESOURCES
+    exe = "deno.exe" if os.name == "nt" else "deno"
+    bundled = RESOURCES / "bin" / exe
+    if bundled.exists():
+        return {"deno": {"path": str(bundled)}}
     found = {name: {"path": p} for name in ("deno", "node", "bun") if (p := shutil.which(name))}
     return found or None
 
 
+def js_runtime_name() -> str:
+    rt = _js_runtimes()
+    return next(iter(rt)) if rt else ""
+
+
 def _ydl_opts(extra: dict | None = None) -> dict:
     opts = {"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
-            "socket_timeout": 30, "retries": 3}
+            "socket_timeout": 30, "retries": 3, "ffmpeg_location": FFMPEG}
     rt = _js_runtimes()
     if rt:
         opts["js_runtimes"] = rt
@@ -175,21 +199,39 @@ def cleanup(v: VideoInfo, path: Path | None) -> None:
 
 def _duration(path: Path) -> float:
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                              "-of", "default=nw=1:nk=1", str(path)], capture_output=True, text=True, timeout=60)
-        return float(out.stdout.strip())
-    except (ValueError, subprocess.SubprocessError):
+        out = subprocess.run([FFMPEG, "-hide_banner", "-i", str(path)], capture_output=True, text=True,
+                             timeout=60, **_NOWIN)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", out.stderr)
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+    except subprocess.SubprocessError:
         return 0.0
 
 
 # ----------------------------------------------------------- frames
+
+_N = 32
+_DCT = np.array([[np.cos(np.pi * (2 * x + 1) * u / (2 * _N)) for x in range(_N)] for u in range(_N)])
+
+
+class PHash:
+    """Perceptual hash (DCT of a 32×32 greyscale thumbnail). `a - b` = Hamming distance."""
+    __slots__ = ("bits",)
+
+    def __init__(self, img: Image.Image):
+        g = np.asarray(img.convert("L").resize((_N, _N), Image.LANCZOS), dtype=np.float64)
+        low = (_DCT @ g @ _DCT.T)[:8, :8].flatten()
+        self.bits = low > np.median(low)
+
+    def __sub__(self, other: "PHash") -> int:
+        return int(np.count_nonzero(self.bits != other.bits))
+
 
 @dataclass
 class Frame:
     t: float
     thumb: Image.Image
     score: float
-    phash: imagehash.ImageHash
+    phash: PHash
 
 
 def _quality(img: Image.Image) -> float:
@@ -209,15 +251,15 @@ def sample_window(video: Path, start: float, end: float, max_samples: int = 90) 
     span = max(1.0, end - start)
     fps = min(2.0, max_samples / span)
     with tempfile.TemporaryDirectory(prefix="bs-frames-") as tmp:
-        cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{span:.2f}", "-i", str(video),
+        cmd = [FFMPEG, "-v", "error", "-ss", f"{start:.2f}", "-t", f"{span:.2f}", "-i", str(video),
                "-vf", f"fps={fps:.4f},scale=480:-2", "-q:v", "4", str(Path(tmp) / "f_%05d.jpg")]
-        subprocess.run(cmd, check=False, timeout=600)
+        subprocess.run(cmd, check=False, timeout=600, **_NOWIN)
         frames = []
         for i, f in enumerate(sorted(Path(tmp).glob("f_*.jpg"))):
             img = Image.open(f).convert("RGB")
             img.load()
             t = start + i / fps
-            frames.append(Frame(t, img, _quality(img), imagehash.phash(img)))
+            frames.append(Frame(t, img, _quality(img), PHash(img)))
     return frames
 
 
@@ -265,8 +307,8 @@ def contact_sheet(frames: list[Frame], cols: int = 4, cell_w: int = 384) -> byte
 
 def export_frame(video: Path, t: float, out: Path, max_width: int = 1600, fmt: str = "jpg") -> Path:
     out = out.with_suffix("." + fmt)
-    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+    cmd = [FFMPEG, "-v", "error", "-y", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
            "-vf", f"scale='min({max_width},iw)':-2"]
     cmd += ["-q:v", "2"] if fmt == "jpg" else ["-quality", "85"]
-    subprocess.run(cmd + [str(out)], check=True, timeout=120)
+    subprocess.run(cmd + [str(out)], check=True, timeout=120, **_NOWIN)
     return out
