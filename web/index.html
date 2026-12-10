@@ -4,22 +4,43 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chaucer</title>
+<script>
+  // Apply the saved theme before first paint (falls back to the system setting).
+  try { const t = localStorage.getItem("chaucer-theme"); document.documentElement.dataset.theme =
+    t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); } catch { document.documentElement.dataset.theme = "light"; }
+</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <aside class="side">
-  <div class="brand">Chaucer<span>.</span></div>
-  <nav>
-    <a href="#new" data-nav="new">＋ New post</a>
-    <a href="#templates" data-nav="templates">Templates</a>
-    <a href="#settings" data-nav="settings">Settings</a>
+  <div class="ws">
+    <img src="/static/icon.png" alt="" class="ws-logo">
+    <div class="ws-name">Chaucer<small id="verLabel"></small></div>
+  </div>
+  <nav class="nav">
+    <a href="#new" data-nav="new" title="New post"><i data-icon="plus"></i><span class="lbl">New post</span></a>
+    <a href="#posts" data-nav="posts" title="Posts"><i data-icon="doc"></i><span class="lbl">Posts</span><span class="count" id="cntPosts"></span></a>
+    <a href="#templates" data-nav="templates" title="Templates"><i data-icon="layout"></i><span class="lbl">Templates</span><span class="count" id="cntTpl"></span></a>
+    <a href="#settings" data-nav="settings" title="Settings"><i data-icon="gear"></i><span class="lbl">Settings</span></a>
   </nav>
-  <div class="side-head">Posts</div>
+  <div class="side-head">Recent posts</div>
   <div id="jobList" class="job-list"></div>
-  <div id="connBadge" class="conn"></div>
+  <div class="side-foot">
+    <div id="connBadge" class="conn"></div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button data-theme-set="light" title="Light"><i data-icon="sun"></i></button>
+      <button data-theme-set="dark" title="Dark"><i data-icon="moon"></i></button>
+    </div>
+  </div>
 </aside>
-<main id="view"></main>
-<div id="toast"></div>
+<main class="main">
+  <header class="topbar"><div id="crumbs" class="crumbs"></div></header>
+  <div class="page">
+    <div id="updBar"></div>
+    <div id="view"></div>
+  </div>
+</main>
+<div id="toast" role="status"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

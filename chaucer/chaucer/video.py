@@ -66,9 +66,9 @@ def fmt_ts(t: float) -> str:
 
 def _js_runtimes() -> dict | None:
     """yt-dlp needs a JavaScript runtime for YouTube. Prefer the one bundled with the app."""
-    from .config import RESOURCES
+    from .config import SHELL_DIR
     exe = "deno.exe" if os.name == "nt" else "deno"
-    bundled = RESOURCES / "bin" / exe
+    bundled = SHELL_DIR / "bin" / exe
     if bundled.exists():
         return {"deno": {"path": str(bundled)}}
     found = {name: {"path": p} for name in ("deno", "node", "bun") if (p := shutil.which(name))}
@@ -161,7 +161,7 @@ def probe(url_or_path: str, vid: str, lang: str = "en") -> VideoInfo:
         subs = sorted(Path(tmp).glob("*.vtt"), key=lambda f: ("orig" in f.name, len(f.name)))
         manual = [f for f in subs if "-orig" not in f.name]
         for f in (manual or subs)[:1]:
-            cues = parse_vtt(f.read_text(errors="replace"))
+            cues = parse_vtt(f.read_text(encoding="utf-8", errors="replace"))
     return VideoInfo(vid, info.get("webpage_url") or url_or_path, info.get("title") or url_or_path,
                      channel=info.get("channel") or info.get("uploader") or "",
                      duration=float(info.get("duration") or 0), transcript=cues)

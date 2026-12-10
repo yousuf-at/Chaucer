@@ -20,6 +20,11 @@ import sys
 import time
 from pathlib import Path
 
+# A windowed (no console) build has no stdout/stderr; anything that prints would crash.
+for _name in ("stdout", "stderr"):
+    if getattr(sys, _name) is None:
+        setattr(sys, _name, open(os.devnull, "w", encoding="utf-8"))
+
 SHELL_VERSION = 1      # bump when the shell gains libraries/binaries that new code needs
 
 FROZEN = getattr(sys, "frozen", False)
@@ -80,6 +85,21 @@ def _mark_bad(code_dir: Path, err: Exception) -> Path:
     return BUNDLED_CODE
 
 
+def _apply_folder_update(code_dir: Path) -> Path:
+    """If a newer Chaucer has been extracted into the update folder, install it before opening."""
+    try:
+        from chaucer import updater
+        found = updater.check_folder()["found"]
+        if (found and not found["needs_rebuild"] and not found["settling"]
+                and not found["already_installed"] and not found["previously_failed"]):
+            updater.install(found["path"])
+            code_dir = choose_code_dir()
+    except Exception:
+        pass               # never let an update problem stop Chaucer from opening
+    _use(code_dir)
+    return code_dir
+
+
 def _wait_for_port(port: int, timeout: float = 12.0) -> None:
     """After a restart, wait for the previous copy to close so we get the same port back."""
     import socket
@@ -102,6 +122,7 @@ def main():
         _wait_for_port(int(os.environ.get("CHAUCER_PORT_PREFERRED", "8765")))
     code_dir = choose_code_dir()
     _use(code_dir)
+    code_dir = _apply_folder_update(code_dir)
     try:
         if "--browser" in sys.argv:
             from chaucer.app import app  # noqa: F401  (import check)

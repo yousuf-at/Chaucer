@@ -83,9 +83,9 @@ def from_file(path: Path, sid: str, max_chars: int, display_name: str | None = N
         return Source(sid, "docx", name, text=text[:max_chars])
     if suffix in (".html", ".htm"):
         import trafilatura
-        text = trafilatura.extract(path.read_text(errors="replace")) or ""
+        text = trafilatura.extract(path.read_text(encoding="utf-8", errors="replace")) or ""
         return Source(sid, "web", name, text=text[:max_chars])
-    return Source(sid, "text", name, text=path.read_text(errors="replace")[:max_chars])
+    return Source(sid, "text", name, text=path.read_text(encoding="utf-8", errors="replace")[:max_chars])
 
 
 def digest_for_prompt(sources: list[Source], budget_chars: int = 120_000) -> str:

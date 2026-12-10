@@ -73,6 +73,7 @@ PORT = int(os.environ.get("CHAUCER_PORT", "8765"))
 
 DEFAULT_SETTINGS: dict = {
     # LLM
+    "update_folder": "",                # where you extract new versions ("" = the folder Chaucer was built from)
     "llm_provider": "chatgpt",          # chatgpt | openai_api | mock
     "model": "",                        # empty = first model ChatGPT lists
     "vision_model": "",                 # empty = same as model

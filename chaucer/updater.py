@@ -9,8 +9,10 @@ newest compatible one at start-up. Your posts, settings and templates aren't tou
 """
 from __future__ import annotations
 
+import io
 import json
 import os
+import time
 import re
 import shutil
 import subprocess
@@ -66,13 +68,33 @@ def status() -> dict:
     }
 
 
-def install(zip_path: str | Path) -> dict:
-    """Validate and unpack an update. Takes effect after restart."""
+def _zip_folder(folder: Path) -> io.BytesIO:
+    """Pack an extracted Chaucer folder the same way as an update zip."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        z.write(folder / "version.json", "version.json")
+        for sub in ("chaucer", "web", "templates"):
+            for f in (folder / sub).rglob("*"):
+                if f.is_file() and "__pycache__" not in f.parts:
+                    z.write(f, f.relative_to(folder).as_posix())
+    buf.seek(0)
+    return buf
+
+
+def install(source: str | Path) -> dict:
+    """Validate and unpack an update (a zip, or an extracted folder). Takes effect after restart."""
     if shell_version() == 0:
         raise UpdateError("Updates can only be installed when Chaucer is started normally.")
-    zp = Path(zip_path)
-    if not zp.is_file() or not zipfile.is_zipfile(zp):
-        raise UpdateError("That isn't a zip file.")
+    src = Path(source)
+    if src.is_dir():
+        src = _project_root(src)
+        if src is None:
+            raise UpdateError("That folder doesn't contain a Chaucer update.")
+        zp = _zip_folder(src)
+    elif src.is_file() and zipfile.is_zipfile(src):
+        zp = src
+    else:
+        raise UpdateError("That isn't a zip file or a Chaucer folder.")
     with zipfile.ZipFile(zp) as z:
         names = [n for n in z.namelist() if not n.startswith("__MACOSX/")]
         # Find the folder that holds version.json + chaucer/ (zip may have a top folder or not)
@@ -137,6 +159,90 @@ def install(zip_path: str | Path) -> dict:
                                    "previous": previous}, indent=2))
     _prune(keep={new_v, code_version()})
     return {"ok": True, "version": new_v, "previous": code_version()}
+
+
+# ------------------------------------------------------------ update folder
+
+def _project_root(folder: Path) -> Path | None:
+    """The folder itself, or a chaucer/ folder inside it (how Windows "Extract All" lays it out)."""
+    for cand in (folder, folder / "chaucer", folder / "Chaucer", folder / "Chaucer" / "chaucer"):
+        if all((cand / r).is_file() for r in REQUIRED):
+            return cand
+    return None
+
+
+def build_source_dir() -> str:
+    """The project folder this app was built from (recorded by the build)."""
+    frozen = getattr(sys, "_MEIPASS", None)
+    if not frozen:
+        return ""
+    try:
+        return json.loads((Path(frozen) / "build_info.json").read_text()).get("source_dir", "")
+    except (OSError, ValueError):
+        return ""
+
+
+def watch_folder() -> str:
+    """Where Chaucer looks for extracted updates: your setting, else the folder it was built from."""
+    from .config import load_settings
+    return (load_settings().get("update_folder") or build_source_dir() or "").strip()
+
+
+def check_folder(settle_seconds: float = 8.0) -> dict:
+    """Is there a newer Chaucer extracted in the update folder?"""
+    folder = watch_folder()
+    out = {"folder": folder, "found": None}
+    if not folder or shell_version() == 0:
+        return out
+    root = _project_root(Path(folder).expanduser())
+    if root is None:
+        return out
+    if getattr(sys, "_MEIPASS", None) is None and root.resolve() == CODE_DIR.resolve():
+        return out   # running from this very folder (development): nothing to install
+    try:
+        meta = json.loads((root / "version.json").read_text())
+        v, min_shell = str(meta["version"]), int(meta.get("min_shell", 1))
+        newer = _vt(v) > _vt(code_version())
+    except (OSError, ValueError, KeyError):
+        return out
+    if not newer:
+        return out
+    try:
+        ptr = json.loads(POINTER.read_text())
+    except (OSError, ValueError):
+        ptr = {}
+    # Still being extracted? Unzippers often keep the zip's old timestamps, so also check that
+    # the file count and sizes hold still for a moment.
+    def snap():
+        files = [f for sub in ("chaucer", "web", "templates") for f in (root / sub).rglob("*") if f.is_file()]
+        st = [f.stat() for f in files]
+        return len(st), sum(x.st_size for x in st), max((x.st_mtime for x in st), default=0)
+    first = snap()
+    time.sleep(0.7)
+    second = snap()
+    newest = second[2]
+    out["found"] = {
+        "version": v, "path": str(root),
+        "needs_rebuild": min_shell > shell_version(),
+        "already_installed": ptr.get("version") == v and not ptr.get("bad"),
+        "settling": first != second or time.time() - newest < settle_seconds,
+        "previously_failed": (ptr.get("failed_update") or {}).get("version") == v,
+    }
+    return out
+
+
+def install_from_folder() -> dict:
+    found = check_folder(settle_seconds=0)["found"]
+    if not found:
+        raise UpdateError("No newer version found in the update folder.")
+    if found["needs_rebuild"]:
+        raise UpdateError(f"Version {found['version']} needs a rebuild: run packaging\\build_windows.bat "
+                          "(or build_mac.sh) in that folder once.")
+    if found["settling"]:
+        raise UpdateError("The new version is still being extracted. Try again in a few seconds.")
+    if found["already_installed"]:
+        return {"ok": True, "version": found["version"], "previous": code_version()}
+    return install(found["path"])
 
 
 def revert() -> dict:

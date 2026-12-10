@@ -39,6 +39,14 @@ for name in sorted(getattr(sys, "stdlib_module_names", ())):
     if name not in skip_std and not name.startswith("_"):
         hiddenimports.append(name)
 
+# Remember which folder this was built from: Chaucer watches it for newly extracted versions.
+import json as _json, time as _time
+_info = os.path.join(ROOT, "build", "build_info.json")
+os.makedirs(os.path.dirname(_info), exist_ok=True)
+with open(_info, "w") as _f:
+    _json.dump({"source_dir": "" if os.environ.get("CI") else ROOT, "built": _time.strftime("%Y-%m-%d %H:%M")}, _f)
+datas.append((_info, "."))
+
 # Bundled Deno (yt-dlp's JavaScript runtime for YouTube), if the build script fetched it
 bin_dir = os.path.join(ROOT, "build", "bin")
 if os.path.isdir(bin_dir) and os.listdir(bin_dir):
@@ -65,5 +73,5 @@ coll = COLLECT(exe, a.binaries, a.datas, name="Chaucer", upx=False)
 
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="Chaucer.app", icon=icon, bundle_identifier="app.chaucer.desktop",
-                 info_plist={"CFBundleShortVersionString": "0.3.0", "NSHighResolutionCapable": True,
+                 info_plist={"CFBundleShortVersionString": "0.4.0", "NSHighResolutionCapable": True,
                              "LSMinimumSystemVersion": "11.0"})

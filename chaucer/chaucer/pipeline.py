@@ -36,14 +36,14 @@ def _lock(job_id: str) -> threading.RLock:
 
 
 def load_job(job_id: str) -> dict:
-    return json.loads((job_dir(job_id) / "job.json").read_text())
+    return json.loads((job_dir(job_id) / "job.json").read_text(encoding="utf-8"))
 
 
 def save_job(job: dict) -> None:
     d = job_dir(job["id"])
     with _lock(job["id"]):
         tmp = d / "job.json.tmp"
-        tmp.write_text(json.dumps(job, indent=2, default=str))
+        tmp.write_text(json.dumps(job, indent=2, default=str), encoding="utf-8")
         os.replace(tmp, d / "job.json")
 
 
@@ -53,7 +53,7 @@ def list_jobs() -> list[dict]:
         f = d / "job.json"
         if f.exists():
             try:
-                j = json.loads(f.read_text())
+                j = json.loads(f.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 continue
             out.append({"id": j["id"], "title": (j.get("meta") or {}).get("title") or j.get("brief", "")[:80],
@@ -164,18 +164,18 @@ class Run:
                                                 meta={"channel": v.channel}))
         self.job["sources"] = [s.as_dict() for s in self._sources]
         self.job["videos"] = [v.as_dict() for v in self._videos]
-        (self.dir / "sources.json").write_text(json.dumps([s.as_dict(True) for s in self._sources]))
+        (self.dir / "sources.json").write_text(json.dumps([s.as_dict(True) for s in self._sources]), encoding="utf-8")
         (self.dir / "videos.json").write_text(json.dumps([{**v.as_dict(), "transcript": v.transcript,
-                                                           "local_path": v.local_path} for v in self._videos]))
+                                                           "local_path": v.local_path} for v in self._videos]), encoding="utf-8")
         save_job(self.job)
         if not any(s.text for s in self._sources) and not self.job["brief"]:
             raise RuntimeError("No usable sources and no brief: nothing to write from.")
 
     def load_cached(self):
         self._sources = [src.Source(**{k: v for k, v in d.items() if k != "chars"})
-                         for d in json.loads((self.dir / "sources.json").read_text())]
+                         for d in json.loads((self.dir / "sources.json").read_text(encoding="utf-8"))]
         self._videos = []
-        for d in json.loads((self.dir / "videos.json").read_text()):
+        for d in json.loads((self.dir / "videos.json").read_text(encoding="utf-8")):
             self._videos.append(vid.VideoInfo(d["id"], d["url"], d["title"], d.get("channel", ""),
                                               d.get("duration", 0), d.get("local_path", ""),
                                               [tuple(c) for c in d.get("transcript", [])], d.get("error", "")))
@@ -187,7 +187,7 @@ class Run:
             return src.digest_for_prompt(self._sources, budget)
         # Too much material: condense each long source into notes first (cached).
         notes_file = self.dir / "notes.json"
-        notes = json.loads(notes_file.read_text()) if notes_file.exists() else {}
+        notes = json.loads(notes_file.read_text(encoding="utf-8")) if notes_file.exists() else {}
         condensed = []
         for s in self._sources:
             if s.error or not s.text:
@@ -198,7 +198,7 @@ class Run:
                     notes[s.id] = llm.complete(prompts.WRITER_SYSTEM, prompts.NOTES.format(
                         brief=self.job["brief"] or self.template["name"], sid=s.id, title=s.title,
                         text=s.text[:100_000]), task="notes", settings=self.settings)
-                    notes_file.write_text(json.dumps(notes))
+                    notes_file.write_text(json.dumps(notes), encoding="utf-8")
                 condensed.append(src.Source(s.id, s.kind, s.title, s.url, text=notes[s.id], meta=s.meta))
             else:
                 condensed.append(s)
@@ -381,7 +381,7 @@ class Run:
         except Exception as e:
             self.job["status"], self.job["error"] = "error", str(e)
             self.job["log"].append({"t": time.time(), "msg": f"✗ {e}"})
-            (self.dir / "error.log").write_text(traceback.format_exc())
+            (self.dir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
         if self.job["id"] not in _cancel:
             save_job(self.job)
 

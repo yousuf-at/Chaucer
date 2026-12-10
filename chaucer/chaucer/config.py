@@ -12,11 +12,21 @@ from platformdirs import user_data_dir
 
 APP_NAME = "Chaucer"
 
-# Read-only resources (web UI, starter templates). Inside a packaged app these
-# live in PyInstaller's unpack folder; when run from source, in the repo.
-RESOURCES = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-WEB_DIR = RESOURCES / "web"
-STARTER_TEMPLATES = RESOURCES / "templates"
+# Chaucer's own code folder (chaucer/, web/, templates/, version.json). This is either
+# the copy built into the app or an update installed from Settings → Updates.
+CODE_DIR = Path(__file__).resolve().parent.parent
+RESOURCES = CODE_DIR
+# The fixed shell: bundled binaries such as Deno (PyInstaller's folder, or the repo when run from source).
+SHELL_DIR = Path(getattr(sys, "_MEIPASS", CODE_DIR))
+WEB_DIR = CODE_DIR / "web"
+STARTER_TEMPLATES = CODE_DIR / "templates"
+
+
+def code_version() -> str:
+    try:
+        return json.loads((CODE_DIR / "version.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return "0.0.0"
 
 # Everything you create lives in the OS app-data folder, outside the app itself,
 # so installing a new version never touches it:
@@ -41,16 +51,21 @@ def _first_run_setup() -> None:
     legacy = Path(__file__).resolve().parent.parent / "data"
     if fresh and legacy.is_dir() and legacy != DATA_DIR:
         shutil.copytree(legacy, DATA_DIR, dirs_exist_ok=True)
-    # Starter templates are copied once; after that the folder is yours to edit or prune.
-    marker = DATA_DIR / ".templates-seeded"
-    if not marker.exists():
-        TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-        if STARTER_TEMPLATES.is_dir():
-            for t in STARTER_TEMPLATES.iterdir():
-                if t.is_dir() and not (TEMPLATES_DIR / t.name).exists():
-                    shutil.copytree(t, TEMPLATES_DIR / t.name)
-        marker.write_text("1")
+    # Starter templates are copied once each (so updates can add new starters), and never
+    # overwritten: after that they're yours to edit or delete.
     TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+    marker = DATA_DIR / ".templates-seeded"
+    try:
+        seeded = set(json.loads(marker.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        seeded = {p.name for p in TEMPLATES_DIR.iterdir()} if marker.exists() else set()
+    if STARTER_TEMPLATES.is_dir():
+        for t in STARTER_TEMPLATES.iterdir():
+            if t.is_dir() and t.name not in seeded:
+                if not (TEMPLATES_DIR / t.name).exists():
+                    shutil.copytree(t, TEMPLATES_DIR / t.name)
+                seeded.add(t.name)
+    marker.write_text(json.dumps(sorted(seeded)), encoding="utf-8")
 
 
 _first_run_setup()
@@ -58,6 +73,7 @@ PORT = int(os.environ.get("CHAUCER_PORT", "8765"))
 
 DEFAULT_SETTINGS: dict = {
     # LLM
+    "update_folder": "",                # where you extract new versions ("" = the folder Chaucer was built from)
     "llm_provider": "chatgpt",          # chatgpt | openai_api | mock
     "model": "",                        # empty = first model ChatGPT lists
     "vision_model": "",                 # empty = same as model
@@ -102,7 +118,7 @@ def load_settings() -> dict:
     with _lock:
         if SETTINGS_FILE.exists():
             try:
-                return _merge(DEFAULT_SETTINGS, json.loads(SETTINGS_FILE.read_text()))
+                return _merge(DEFAULT_SETTINGS, json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except json.JSONDecodeError:
                 pass
         return json.loads(json.dumps(DEFAULT_SETTINGS))
@@ -112,7 +128,7 @@ def save_settings(new: dict) -> dict:
     merged = _merge(load_settings(), new)
     with _lock:
         tmp = SETTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(merged, indent=2))
+        tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")
         os.replace(tmp, SETTINGS_FILE)
         try:
             os.chmod(SETTINGS_FILE, 0o600)

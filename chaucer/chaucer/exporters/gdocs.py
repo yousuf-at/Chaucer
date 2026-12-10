@@ -49,7 +49,7 @@ def complete(full_url: str, state: str) -> None:
     if flow is None:
         raise ValueError("Google sign-in expired. Try connecting again.")
     flow.fetch_token(authorization_response=full_url)
-    TOKEN_FILE.write_text(flow.credentials.to_json())
+    TOKEN_FILE.write_text(flow.credentials.to_json(), encoding="utf-8")
     os.chmod(TOKEN_FILE, 0o600)
 
 
@@ -65,7 +65,7 @@ def _creds():
     creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
     if creds.expired and creds.refresh_token:
         creds.refresh(Request())
-        TOKEN_FILE.write_text(creds.to_json())
+        TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
     return creds
 
 

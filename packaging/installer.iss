@@ -1,5 +1,5 @@
 ; Inno Setup script: builds dist\Chaucer-Setup.exe from dist\Chaucer\
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 [Setup]
 AppId={{6E1B3C52-7A1F-4B5E-9C0D-3A5C8E2F1B47}
 AppName=Chaucer

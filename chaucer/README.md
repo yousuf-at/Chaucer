@@ -25,6 +25,11 @@ Template + brief + sources + videos
  7. Export       ─ Word, Markdown+images zip, Google Docs, Payload CMS, WordPress, webhook
 ```
 
+## Look and feel
+
+Chaucer has a light and a dark theme. Switch between them with the sun and moon buttons at the bottom of
+the sidebar. It starts in your system's setting and remembers your choice.
+
 ## Get the app
 
 Chaucer is a normal desktop app with its own window and icon. ffmpeg and Deno (which yt-dlp needs
@@ -58,6 +63,45 @@ Windows uses the Edge WebView2 component to draw the window. It's already part o
 
 Run `start.bat` or `./start.sh` to open the desktop window, or `python run.py --browser` to use the same
 app in a browser tab.
+
+## Updating Chaucer
+
+You build or install the app **once**. After that, an update works like this:
+
+1. **Extract the new Chaucer.zip into the same place as before**, replacing the old files.
+2. That's it. Chaucer installs it by itself:
+   - If Chaucer is **closed**, it starts on the new version the next time you open it.
+   - If Chaucer is **open**, a bar appears within a few seconds saying *Chaucer X is ready*. Click
+     **Update & restart**.
+
+Chaucer watches the folder you built it from. You can see or change that folder in
+**Settings → Updates → Update folder**. Use Change… if you move the project or used the GitHub build.
+It doesn't matter whether you extract to the folder itself or to its parent: if Windows' "Extract All"
+adds an extra `chaucer` folder level, Chaucer looks inside that too. It waits until extraction has
+finished before installing.
+
+Your posts, settings, sign-ins and templates aren't touched. Any new starter templates in an update are
+added alongside yours, and your edited templates are never overwritten. The built app in `dist\` also
+stays where it is when you extract over the folder.
+
+You can also skip extracting: **Settings → Updates → Install from zip…** takes the zip directly.
+
+**Safety checks**
+- Chaucer ignores or refuses anything that isn't a Chaucer update, has a code error, or isn't newer
+  than the version you already have.
+- If an update installs but fails to start, Chaucer automatically goes back to the version you had
+  before and shows the error in Settings → Updates.
+- **Go back to built-in version** in Settings undoes all installed updates.
+
+**When you'd need to rebuild:** only when an update adds a new component the app doesn't already
+contain, such as a new library. Chaucer checks for this (`min_shell` in `version.json`). Instead of
+installing, the update bar tells you to run `build_windows.bat` once in the folder. Everyday changes like new features, fixes, prompts, UI changes and
+new publishing targets don't need this.
+
+**How it works:** the installed app is a fixed "shell" (Python, all libraries, ffmpeg, Deno and the
+window). Chaucer's own code (`chaucer/`, `web/`, `templates/`, `version.json`) ships as plain files.
+Updates are unpacked into `<your data folder>/code/<version>/`, and the launcher (`run.py`) picks the
+newest one that works with your shell each time Chaucer starts.
 
 ## Connect ChatGPT
 
@@ -158,6 +202,18 @@ If you close Chaucer while a post is being drafted, that post is marked "stopped
 
 Downloaded videos are stored temporarily inside the post's folder and deleted right after frame picking,
 even if something fails. Local video files you add are never deleted.
+
+## If something goes wrong
+
+Chaucer writes a log, since the app has no console window:
+
+| | Log folder |
+|---|---|
+| Windows | `%APPDATA%\Chaucer\logs` |
+| macOS | `~/Library/Application Support/Chaucer/logs` |
+
+`chaucer.log` has normal errors and `crash.log` has hard crashes. If Chaucer won't open, it shows a page
+with this location instead of an empty window. Send the files along when reporting a problem.
 
 ## Adding more video sources later
 

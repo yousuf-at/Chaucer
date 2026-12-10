@@ -72,7 +72,7 @@ def _load() -> dict:
     with _lock:
         if STORE.exists():
             try:
-                return json.loads(STORE.read_text())
+                return json.loads(STORE.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 return {}
         return {}
@@ -82,7 +82,7 @@ def _save(data: dict) -> None:
     with _lock:
         tmp = STORE.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(tmp, STORE)
 

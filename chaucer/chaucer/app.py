@@ -12,8 +12,8 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import chatgpt_auth, llm, pipeline, templates_lib
-from .config import DATA_DIR, TEMPLATES_DIR, WEB_DIR, load_settings, redacted, save_settings, strip_unchanged_secrets
+from . import chatgpt_auth, llm, pipeline, templates_lib, updater
+from .config import DATA_DIR, TEMPLATES_DIR, WEB_DIR, code_version, load_settings, redacted, save_settings, strip_unchanged_secrets
 from .exporters import cms, gdocs, hero_file, image_alts, markdown_zip, safe_name, word_file
 
 app = FastAPI(title="Chaucer")
@@ -70,9 +70,23 @@ async def llm_error(_req, e: llm.LLMError):
     return JSONResponse({"detail": str(e)}, status_code=502)
 
 
+@app.middleware("http")
+async def no_stale_files(request: Request, call_next):
+    """The app window keeps a disk cache between versions; make it re-check every file
+    so an update never shows an old stylesheet or script with a new page."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (WEB_DIR / "index.html").read_text()
+    v = code_version()
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    for asset in ("style.css", "app.js", "icon.png"):    # version-stamped URLs bypass any old cache
+        html = html.replace(f"/static/{asset}", f"/static/{asset}?v={v}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 # ------------------------------------------------------------ status / settings
@@ -83,7 +97,7 @@ def api_status(request: Request):
     from .video import js_runtime_name
     return {"settings": redacted(s), "chatgpt": chatgpt_auth.status(), "google": gdocs.status(),
             "host_ok": request.url.hostname == "127.0.0.1", "js_runtime": js_runtime_name(),
-            "data_dir": str(DATA_DIR), "templates_dir": str(TEMPLATES_DIR)}
+            "data_dir": str(DATA_DIR), "templates_dir": str(TEMPLATES_DIR), "version": code_version()}
 
 
 @app.post("/api/settings")
@@ -161,6 +175,68 @@ def google_disconnect():
     return gdocs.status()
 
 
+# ------------------------------------------------------------ updates
+
+@app.get("/api/update")
+def update_status():
+    return updater.status()
+
+
+@app.post("/api/update")
+async def update_install(request: Request):
+    """Install from a local zip path (desktop file picker) or an uploaded zip (browser)."""
+    ctype = request.headers.get("content-type", "")
+    tmp = None
+    try:
+        if ctype.startswith("multipart/"):
+            form = await request.form()
+            f = form.get("file")
+            if not f:
+                raise HTTPException(400, "No file")
+            tmp = Path(tempfile.mkstemp(suffix=".zip")[1])
+            tmp.write_bytes(await f.read())
+            path = tmp
+        else:
+            path = (await request.json()).get("path", "")
+        return updater.install(path)
+    except updater.UpdateError as e:
+        raise HTTPException(400, str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Update failed: {type(e).__name__}: {e}")
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+
+
+@app.get("/api/update/check")
+def update_check():
+    return {**updater.check_folder(), **updater.status()}
+
+
+@app.post("/api/update/from-folder")
+def update_from_folder():
+    try:
+        return updater.install_from_folder()
+    except updater.UpdateError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/update/folder")
+async def update_set_folder(request: Request):
+    folder = str((await request.json()).get("folder", "")).strip()
+    if folder and not Path(folder).expanduser().is_dir():
+        raise HTTPException(400, "That folder doesn't exist.")
+    save_settings({"update_folder": folder})
+    return updater.check_folder()
+
+
+@app.post("/api/update/revert")
+def update_revert():
+    return updater.revert()
+
+
 # ------------------------------------------------------------ templates
 
 @app.get("/api/templates")
@@ -185,6 +261,24 @@ async def tpl_save(request: Request, tid: str | None = None):
                                            body.get("example", ""))
     except Exception as e:
         raise HTTPException(400, f"Template not saved: {e}")
+
+
+@app.get("/api/templates/{tid}/form")
+def tpl_form(tid: str):
+    try:
+        return templates_lib.get_form(tid)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Template not found")
+
+
+@app.post("/api/templates-form")
+@app.put("/api/templates/{tid}/form")
+async def tpl_form_save(request: Request, tid: str | None = None):
+    try:
+        t = templates_lib.save_form(tid, await request.json())
+    except Exception as e:
+        raise HTTPException(400, f"Template not saved: {e}")
+    return {"id": t["id"], "name": t["name"]}
 
 
 @app.delete("/api/templates/{tid}")

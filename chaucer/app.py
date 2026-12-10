@@ -196,6 +196,28 @@ async def update_install(request: Request):
             tmp.unlink(missing_ok=True)
 
 
+@app.get("/api/update/check")
+def update_check():
+    return {**updater.check_folder(), **updater.status()}
+
+
+@app.post("/api/update/from-folder")
+def update_from_folder():
+    try:
+        return updater.install_from_folder()
+    except updater.UpdateError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/update/folder")
+async def update_set_folder(request: Request):
+    folder = str((await request.json()).get("folder", "")).strip()
+    if folder and not Path(folder).expanduser().is_dir():
+        raise HTTPException(400, "That folder doesn't exist.")
+    save_settings({"update_folder": folder})
+    return updater.check_folder()
+
+
 @app.post("/api/update/revert")
 def update_revert():
     return updater.revert()
@@ -225,6 +247,24 @@ async def tpl_save(request: Request, tid: str | None = None):
                                            body.get("example", ""))
     except Exception as e:
         raise HTTPException(400, f"Template not saved: {e}")
+
+
+@app.get("/api/templates/{tid}/form")
+def tpl_form(tid: str):
+    try:
+        return templates_lib.get_form(tid)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "Template not found")
+
+
+@app.post("/api/templates-form")
+@app.put("/api/templates/{tid}/form")
+async def tpl_form_save(request: Request, tid: str | None = None):
+    try:
+        t = templates_lib.save_form(tid, await request.json())
+    except Exception as e:
+        raise HTTPException(400, f"Template not saved: {e}")
+    return {"id": t["id"], "name": t["name"]}
 
 
 @app.delete("/api/templates/{tid}")
