@@ -66,9 +66,9 @@ def fmt_ts(t: float) -> str:
 
 def _js_runtimes() -> dict | None:
     """yt-dlp needs a JavaScript runtime for YouTube. Prefer the one bundled with the app."""
-    from .config import RESOURCES
+    from .config import SHELL_DIR
     exe = "deno.exe" if os.name == "nt" else "deno"
-    bundled = RESOURCES / "bin" / exe
+    bundled = SHELL_DIR / "bin" / exe
     if bundled.exists():
         return {"deno": {"path": str(bundled)}}
     found = {name: {"path": p} for name in ("deno", "node", "bun") if (p := shutil.which(name))}

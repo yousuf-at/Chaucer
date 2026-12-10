@@ -29,6 +29,8 @@ from .config import APP_NAME, DATA_DIR, PORT, TEMPLATES_DIR
 def _free_port(preferred: int) -> int:
     for port in (preferred, 0):
         with socket.socket() as s:
+            if os.name != "nt":   # ignore TIME_WAIT leftovers, as the server itself does
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind(("127.0.0.1", port))
                 return s.getsockname()[1]
@@ -38,8 +40,16 @@ def _free_port(preferred: int) -> int:
 
 
 class Server(uvicorn.Server):
+    _stopped = False
+
     def install_signal_handlers(self):   # running in a thread
         pass
+
+    def run(self, sockets=None):
+        try:
+            super().run(sockets)
+        finally:
+            self._stopped = True
 
 
 def _reveal(path: Path) -> None:
@@ -57,6 +67,8 @@ class Bridge:
     def __init__(self, base: str):
         self.base = base
         self.window: webview.Window | None = None
+        self.restarting = False
+        self.server: "Server | None" = None
 
     def open_external(self, url: str) -> bool:
         if url.startswith("/"):
@@ -91,9 +103,26 @@ class Bridge:
         types = {
             "videos": ("Videos (*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.avi)",),
             "sources": ("Documents (*.pdf;*.docx;*.txt;*.md;*.html)",),
+            "update": ("Chaucer update (*.zip)",),
         }.get(kind, ("All files (*.*)",))
-        result = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True, file_types=types)
+        result = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=kind != "update",
+                                                directory=str(Path.home() / "Downloads"), file_types=types)
         return list(result or [])
+
+    def restart(self) -> bool:
+        """Relaunch Chaucer (used after installing an update)."""
+        from .updater import restart
+        self.restarting = True
+        # Stop our engine first so the new copy gets the same port straight away.
+        if self.server is not None:
+            self.server.should_exit = True
+            for _ in range(50):
+                if not self.server.started or getattr(self.server, "_stopped", False):
+                    break
+                time.sleep(0.1)
+        restart()
+        threading.Timer(0.2, self.window.destroy).start()
+        return True
 
     def reveal(self, what: str) -> bool:
         _reveal(TEMPLATES_DIR if what == "templates" else DATA_DIR)
@@ -114,11 +143,14 @@ def main() -> None:
         time.sleep(0.05)
 
     bridge = Bridge(base)
+    bridge.server = server
     window = webview.create_window(APP_NAME, base + "/", js_api=bridge, width=1320, height=880,
                                    min_size=(960, 640), background_color="#f6f4ef", text_select=True)
     bridge.window = window
 
     def on_closing():
+        if bridge.restarting:
+            return True
         try:
             running = [j for j in httpx.get(base + "/api/jobs", timeout=3).json()["jobs"] if j["status"] == "running"]
         except Exception:

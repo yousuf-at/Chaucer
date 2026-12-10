@@ -12,8 +12,8 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import chatgpt_auth, llm, pipeline, templates_lib
-from .config import DATA_DIR, TEMPLATES_DIR, WEB_DIR, load_settings, redacted, save_settings, strip_unchanged_secrets
+from . import chatgpt_auth, llm, pipeline, templates_lib, updater
+from .config import DATA_DIR, TEMPLATES_DIR, WEB_DIR, code_version, load_settings, redacted, save_settings, strip_unchanged_secrets
 from .exporters import cms, gdocs, hero_file, image_alts, markdown_zip, safe_name, word_file
 
 app = FastAPI(title="Chaucer")
@@ -83,7 +83,7 @@ def api_status(request: Request):
     from .video import js_runtime_name
     return {"settings": redacted(s), "chatgpt": chatgpt_auth.status(), "google": gdocs.status(),
             "host_ok": request.url.hostname == "127.0.0.1", "js_runtime": js_runtime_name(),
-            "data_dir": str(DATA_DIR), "templates_dir": str(TEMPLATES_DIR)}
+            "data_dir": str(DATA_DIR), "templates_dir": str(TEMPLATES_DIR), "version": code_version()}
 
 
 @app.post("/api/settings")
@@ -159,6 +159,46 @@ def google_callback(request: Request, state: str = ""):
 def google_disconnect():
     gdocs.disconnect()
     return gdocs.status()
+
+
+# ------------------------------------------------------------ updates
+
+@app.get("/api/update")
+def update_status():
+    return updater.status()
+
+
+@app.post("/api/update")
+async def update_install(request: Request):
+    """Install from a local zip path (desktop file picker) or an uploaded zip (browser)."""
+    ctype = request.headers.get("content-type", "")
+    tmp = None
+    try:
+        if ctype.startswith("multipart/"):
+            form = await request.form()
+            f = form.get("file")
+            if not f:
+                raise HTTPException(400, "No file")
+            tmp = Path(tempfile.mkstemp(suffix=".zip")[1])
+            tmp.write_bytes(await f.read())
+            path = tmp
+        else:
+            path = (await request.json()).get("path", "")
+        return updater.install(path)
+    except updater.UpdateError as e:
+        raise HTTPException(400, str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Update failed: {type(e).__name__}: {e}")
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+
+
+@app.post("/api/update/revert")
+def update_revert():
+    return updater.revert()
 
 
 # ------------------------------------------------------------ templates

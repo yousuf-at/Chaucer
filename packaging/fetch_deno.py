@@ -20,6 +20,8 @@ if not target:
 url = f"https://github.com/denoland/deno/releases/latest/download/deno-{target}.zip"
 out = ROOT / "build" / "bin"
 out.mkdir(parents=True, exist_ok=True)
+if any(out.glob("deno*")) and "--force" not in sys.argv:
+    sys.exit(print("Deno already downloaded (use --force to refresh)."))
 print("Downloading", url)
 with urllib.request.urlopen(url) as r:
     zipfile.ZipFile(io.BytesIO(r.read())).extractall(out)

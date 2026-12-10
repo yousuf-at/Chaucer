@@ -59,6 +59,34 @@ Windows uses the Edge WebView2 component to draw the window. It's already part o
 Run `start.bat` or `./start.sh` to open the desktop window, or `python run.py --browser` to use the same
 app in a browser tab.
 
+## Updating Chaucer
+
+You only build or install the app **once**. After that, updates go in from inside the app:
+
+1. Download the new **Chaucer.zip**. You don't need to unzip it.
+2. In Chaucer, go to **Settings → Updates → Install update…** and choose the zip.
+3. Click **Restart now**. Chaucer reopens on the new version within a few seconds.
+
+Your posts, settings, sign-ins and templates aren't touched. Any new starter templates in an
+update are added alongside yours, and your edited templates are never overwritten.
+
+**Safety checks**
+- Chaucer refuses a zip that isn't a Chaucer update, that has a code error, or that's the same as or
+  older than the version you already have.
+- If an update installs but fails to start, Chaucer automatically goes back to the version you had
+  before and shows the error in Settings → Updates.
+- **Go back to built-in version** in Settings undoes all installed updates.
+
+**When you'd need to rebuild:** only when an update adds a new component the app doesn't already
+contain, such as a new library. Chaucer checks for this (`min_shell` in `version.json`) and tells you
+to rebuild instead of installing. Everyday changes like new features, fixes, prompts, UI changes and
+new publishing targets don't need this.
+
+**How it works:** the installed app is a fixed "shell" (Python, all libraries, ffmpeg, Deno and the
+window). Chaucer's own code (`chaucer/`, `web/`, `templates/`, `version.json`) ships as plain files.
+Updates are unpacked into `<your data folder>/code/<version>/`, and the launcher (`run.py`) picks the
+newest one that works with your shell each time Chaucer starts.
+
 ## Connect ChatGPT
 
 Settings → **Sign in with ChatGPT**. Your normal browser opens, because OpenAI and Google don't allow

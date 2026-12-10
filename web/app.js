@@ -61,7 +61,7 @@ async function refreshStatus() {
     ? `<span class="dot" style="background:var(--ok)"></span>ChatGPT: ${esc(s.chatgpt.email || "connected")}`
     : `<span class="dot" style="background:var(--bad)"></span><a href="#settings">Sign in with ChatGPT</a>`;
   else html = `<span class="dot" style="background:var(--warn)"></span>Model: ${prov === "mock" ? "offline mock" : "OpenAI API key"}`;
-  $("#connBadge").innerHTML = html;
+  $("#connBadge").innerHTML = html + (s.version ? `<div style="margin-top:4px">Chaucer ${esc(s.version)}</div>` : "");
 }
 async function refreshJobs(activeId) {
   const { jobs } = await api("/api/jobs");
@@ -301,11 +301,54 @@ async function renderTemplates(tid) {
     await api(`/api/templates/${tid}`, { method: "DELETE" }); location.hash = "templates"; };
 }
 
+// ------------------------------------------------------------------ updates
+async function renderUpdates(justInstalled) {
+  const u = await api("/api/update"), box = $("#updBody");
+  if (!box) return;
+  const restartBtn = desktop() ? `<button class="btn accent small" id="updRestart">Restart now</button>` : `<span>Close Chaucer and open it again.</span>`;
+  box.className = "small";
+  box.innerHTML = `
+    <p style="margin-top:0">You're on <b>version ${esc(u.version)}</b>${u.running_update ? ` (an installed update; built-in version is ${esc(u.built_in_version)})` : ""}.</p>
+    ${u.failed ? `<div class="warnbox">Update ${esc(u.failed.version)} couldn't start, so Chaucer went back to version ${esc(u.version)}. Nothing was lost. Send this error to whoever made the update: <code>${esc(u.failed.error)}</code></div>` : ""}
+    ${justInstalled ? `<div class="warnbox" style="background:#e5f3ea;border-color:#a9d4b8"><b>Version ${esc(justInstalled)} is installed.</b> Restart Chaucer to start using it. Your posts and settings stay as they are.<div class="btns">${restartBtn}</div></div>`
+      : u.installed && u.installed !== u.version && !u.failed ? `<div class="warnbox">Version ${esc(u.installed)} is installed and will load the next time Chaucer starts.<div class="btns">${restartBtn}</div></div>` : ""}
+    <p class="muted" style="margin:0">When you get a new <b>Chaucer.zip</b>, install it here. There's no need to unzip or rebuild anything.</p>
+    <div class="btns">
+      ${u.can_update ? (desktop() ? `<button class="btn" id="updPick">Install update…</button>`
+        : `<label class="btn" style="margin:0">Install update…<input type="file" id="updFile" accept=".zip" hidden></label>`)
+        : `<span class="muted">Start Chaucer normally (not as a development server) to install updates.</span>`}
+      ${u.running_update ? `<button class="btn alt small" id="updRevert">Go back to built-in version ${esc(u.built_in_version)}</button>` : ""}
+    </div>`;
+  const busy = async () => (await api("/api/jobs")).jobs.some(j => j.status === "running");
+  const done = async r => { toast(`Version ${r.version} installed`); renderUpdates(r.version); };
+  const fail = e => toast(e.message, true);
+  if ($("#updPick")) $("#updPick").onclick = async () => {
+    const [path] = await bridge().pick_files("update");
+    if (!path) return;
+    $("#updPick").disabled = true; $("#updPick").textContent = "Installing…";
+    try { await done(await api("/api/update", { method: "POST", json: { path } })); } catch (e) { fail(e); renderUpdates(); }
+  };
+  if ($("#updFile")) $("#updFile").onchange = async e => {
+    const fd = new FormData(); fd.append("file", e.target.files[0]);
+    try { await done(await api("/api/update", { method: "POST", body: fd })); } catch (er) { fail(er); }
+  };
+  if ($("#updRestart")) $("#updRestart").onclick = async () => {
+    if (await busy() && !confirm("A post is still being drafted. Restarting stops it (you can retry it afterwards). Restart anyway?")) return;
+    $("#updRestart").disabled = true; $("#updRestart").textContent = "Restarting…";
+    await bridge().restart();
+  };
+  if ($("#updRevert")) $("#updRevert").onclick = async () => {
+    if (!confirm(`Go back to version ${u.built_in_version}? This takes effect after a restart.`)) return;
+    await api("/api/update/revert", { method: "POST" }); toast("Done. Restart Chaucer to switch back."); renderUpdates();
+  };
+}
+
 // ------------------------------------------------------------------ settings
 async function renderSettings() {
   const s = state.status, st = s.settings, c = s.chatgpt, g = s.google;
   const secret = v => v === "__set__" ? "__set__" : (v || "");
   view.innerHTML = `<h1>Settings</h1><p class="sub">Everything is stored on this computer.</p>
+  <div class="card" id="updCard"><h2 style="margin-top:0">Updates</h2><div id="updBody" class="small muted">Checking…</div></div>
   ${!s.js_runtime ? `<div class="warnbox">YouTube downloads need a JavaScript runtime and none was found. Install <a href="https://deno.com" target="_blank">Deno</a> (or Node.js), then restart Chaucer.</div>` : ""}
   ${!s.host_ok && !desktop() ? `<div class="warnbox">Open Chaucer at <a href="http://127.0.0.1:${location.port}/#settings">http://127.0.0.1:${location.port}</a> (not localhost) so the ChatGPT and Google sign-ins can redirect back.</div>` : ""}
   <div class="card"><h2 style="margin-top:0">AI model</h2>
@@ -353,6 +396,7 @@ async function renderSettings() {
     Templates are in <code>${esc(s.templates_dir)}</code>. Updating or reinstalling Chaucer never touches these folders.</p>
     ${desktop() ? `<div class="btns"><button class="btn alt small" id="openData">Open data folder</button><button class="btn alt small" id="openTpl">Open templates folder</button></div>` : ""}</div>
   <div class="btns" style="position:sticky;bottom:16px"><button class="btn accent" id="saveS">Save settings</button></div>`;
+  renderUpdates();
   if ($("#openData")) { $("#openData").onclick = () => bridge().reveal("data"); $("#openTpl").onclick = () => bridge().reveal("templates"); }
   $("#prov").value = st.llm_provider; $("#imgF").value = st.image_format; $("#pFmt").value = st.payload.content_format; $("#pStatus").value = st.payload.status;
   const prov = () => { $("#cgBox").style.display = $("#prov").value === "chatgpt" ? "" : "none"; $("#keyBox").style.display = $("#prov").value === "openai_api" ? "" : "none"; };
